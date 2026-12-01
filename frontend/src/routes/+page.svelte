@@ -8,29 +8,37 @@
   
   let currentReading: SensorReading | null = null;
   let historicalData: SensorReading[] = [];
-  let eventSource: EventSource;
   let tempThreshold = 25;
   let humidityThreshold = 60;
   let alertMessage = '';
   let alertType: 'warning' | 'critical' = 'warning';
   
-  onMount(async () => {
-    // Initial data fetch
-    const response = await fetch('http://localhost:8000/current');
-    currentReading = await response.json();
-    historicalData = [currentReading];
-    
-    // Set up SSE connection
-    eventSource = new EventSource('http://localhost:8000/stream');
+  onMount(() => {
+    const controller = new AbortController();
+    const eventSource = new EventSource('http://localhost:8000/stream');
     eventSource.addEventListener('sensor_update', (event) => {
-      currentReading = JSON.parse(event.data);
-      historicalData = [...historicalData, currentReading].slice(-30); // Keep last 30 readings
-      if (currentReading) {
-        checkAlertConditions(currentReading);
-      }
+      const reading: SensorReading = JSON.parse(event.data);
+      currentReading = reading;
+      historicalData = [...historicalData, reading].slice(-30); // Keep last 30 readings
     });
-    
+
+    async function loadSnapshot() {
+      try {
+        const response = await fetch('http://localhost:8000/current', { signal: controller.signal });
+        if (!response.ok) return;
+        const reading: SensorReading = await response.json();
+        if (!controller.signal.aborted && currentReading === null) {
+          currentReading = reading;
+          historicalData = [reading];
+        }
+      } catch {
+        // The stream supplies the first reading if the snapshot is unavailable.
+      }
+    }
+
+    void loadSnapshot();
     return () => {
+      controller.abort();
       eventSource.close();
     };
   });
